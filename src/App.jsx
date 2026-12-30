@@ -1,10 +1,11 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   LayoutDashboard,
   Zap,
   ChartNoAxesCombined,
   Lightbulb,
+  MessageSquare,
   Settings,
   Bell,
   Search,
@@ -19,6 +20,9 @@ import {
   User,
   Monitor,
   Save,
+  LogIn,
+  LogOut,
+  Upload,
   X
 } from 'lucide-react'
 
@@ -33,6 +37,9 @@ import {
 } from 'recharts'
 
 import './App.css'
+import AuthModal from './components/AuthModal'
+import AIAssistant from './components/AIAssistant'
+import { fetchSummary, fetchDailyUsage, uploadCsvFile, runMlPrediction } from './api/client'
 
 const energyData = [
   { day: 'Mon', usage: 32 },
@@ -195,8 +202,32 @@ function EnergyAnalytics() {
   )
 }
 
-function AIPredictions() {
+function AIPredictions({ authUser, onRequireAuth }) {
   const [forecastPeriod, setForecastPeriod] = useState('7 Days')
+  const [mlResult, setMlResult] = useState(null)
+  const [mlLoading, setMlLoading] = useState(false)
+  const [mlError, setMlError] = useState('')
+
+  const handleRunMl = async () => {
+    if (!authUser) {
+      onRequireAuth()
+      return
+    }
+    setMlLoading(true)
+    setMlError('')
+    try {
+      const [forecastRes, anomalyRes, clusterRes] = await Promise.all([
+        runMlPrediction('forecast', { hour: 18, day: 15, month: 6, day_of_week: 1, lag_1: 0.8, lag_24: 0.75 }),
+        runMlPrediction('anomaly_detection', { consumption_kwh: 2.5, timestamp: '2026-06-15T18:00:00' }, 'IN_HOME_001'),
+        runMlPrediction('clustering', { avg_consumption: 0.65, max_consumption: 2.1, min_consumption: 0.15, std_consumption: 0.32, night_consumption: 0.4, day_consumption: 0.85 })
+      ])
+      setMlResult({ forecastRes, anomalyRes, clusterRes })
+    } catch (err) {
+      setMlError(err.response?.data?.detail || 'Failed to run ML prediction.')
+    } finally {
+      setMlLoading(false)
+    }
+  }
 
   const forecastData = {
     '7 Days': [
@@ -235,11 +266,18 @@ function AIPredictions() {
           <h1>AI Energy Predictions 🤖</h1>
           <p>Explore predicted electricity usage and future energy costs.</p>
         </div>
-        <div className="date-display">
-          <Zap size={18} />
-          ML Forecast
+        <div className="ai-controls">
+          <button className="complete-button" onClick={handleRunMl} disabled={mlLoading} type="button">
+            {mlLoading ? 'Running ML...' : 'Run Live ML Models'}
+          </button>
+          <div className="date-display">
+            <Zap size={18} />
+            {mlResult ? 'Live ML Active' : 'ML Forecast'}
+          </div>
         </div>
       </section>
+
+      {mlError && <div className="ai-error-banner"><span>{mlError}</span></div>}
 
       <section className="prediction-banner">
         <div className="prediction-banner-icon">
@@ -251,7 +289,11 @@ function AIPredictions() {
             View estimated energy consumption and plan your electricity usage
             efficiently.
           </p>
-          <span>Demonstration predictions – ML model integration pending</span>
+          <span>
+            {mlResult
+              ? `Live ML Connected — Cluster: ${mlResult.clusterRes.usage_category} | Anomaly Check: ${mlResult.anomalyRes.anomaly_detected ? 'Anomaly Detected' : 'Normal'} (${Math.round(mlResult.anomalyRes.abnormal_probability * 100)}% prob)`
+              : 'Click "Run Live ML Models" to query trained RandomForest, Classifier & KMeans models'}
+          </span>
         </div>
       </section>
 
@@ -259,30 +301,30 @@ function AIPredictions() {
 
         <div className="stat-card">
           <div className="stat-icon purple"><Zap /></div>
-          <p>Predicted Consumption</p>
-          <h2>345 <small>kWh</small></h2>
-          <span className="stat-description">Next 7 days (sample)</span>
+          <p>Next-Hour ML Forecast</p>
+          <h2>{mlResult ? mlResult.forecastRes.predicted_consumption_kwh : 1.28} <small>kWh</small></h2>
+          <span className="stat-description">{mlResult ? 'RandomForest live output' : 'Sample forecast'}</span>
         </div>
 
         <div className="stat-card">
           <div className="stat-icon orange"><BatteryCharging /></div>
           <p>Estimated Electricity Bill</p>
-          <h2>₹2,680</h2>
-          <span className="stat-description">Forecast estimate</span>
+          <h2>₹{mlResult ? Math.round(mlResult.forecastRes.predicted_consumption_kwh * 24 * 7 * 7.5).toLocaleString('en-IN') : '2,680'}</h2>
+          <span className="stat-description">Projected weekly estimate</span>
         </div>
 
         <div className="stat-card">
           <div className="stat-icon green"><Leaf /></div>
-          <p>Potential Energy Savings</p>
-          <h2>52 <small>kWh</small></h2>
-          <span className="stat-description">Illustrative estimate</span>
+          <p>Usage Cluster</p>
+          <h2>{mlResult ? mlResult.clusterRes.usage_category : 'Standard'}</h2>
+          <span className="stat-description">{mlResult ? `KMeans Cluster #${mlResult.clusterRes.cluster}` : 'Click Run Live ML Models'}</span>
         </div>
 
         <div className="stat-card">
           <div className="stat-icon blue"><ChartNoAxesCombined /></div>
-          <p>Prediction Confidence</p>
-          <h2>-- <small>%</small></h2>
-          <span className="stat-description">Awaiting ML model</span>
+          <p>Anomaly Risk</p>
+          <h2>{mlResult ? Math.round(mlResult.anomalyRes.abnormal_probability * 100) : '--'} <small>%</small></h2>
+          <span className="stat-description">{mlResult ? (mlResult.anomalyRes.anomaly_detected ? 'Abnormal spike' : 'Normal pattern') : 'Awaiting live run'}</span>
         </div>
 
       </section>
@@ -718,11 +760,82 @@ function SettingsPage() {
 function App() {
   const [activePage, setActivePage] = useState('Dashboard')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authUser, setAuthUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem('wattwise_user')
+      return saved ? JSON.parse(saved) : null
+    } catch {
+      return null
+    }
+  })
+  const [liveSummary, setLiveSummary] = useState(null)
+  const [liveDaily, setLiveDaily] = useState([])
+  const [uploadStatus, setUploadStatus] = useState('')
+
+  useEffect(() => {
+    if (!authUser) return
+    let cancelled = false
+    Promise.all([fetchSummary(), fetchDailyUsage(7)])
+      .then(([summaryRes, dailyRes]) => {
+        if (cancelled) return
+        setLiveSummary(summaryRes)
+        setLiveDaily(
+          (dailyRes.items || []).map((item) => ({
+            day: item.date.slice(5, 10),
+            usage: item.consumption_kwh,
+          }))
+        )
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [authUser])
+
+  const handleLogout = () => {
+    localStorage.removeItem('wattwise_token')
+    localStorage.removeItem('wattwise_user')
+    setAuthUser(null)
+    setLiveSummary(null)
+    setLiveDaily([])
+  }
+
+  const handleCsvUpload = async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (!authUser) {
+      setAuthOpen(true)
+      return
+    }
+    setUploadStatus('Uploading CSV...')
+    try {
+      const res = await uploadCsvFile(file)
+      setUploadStatus(`Uploaded ${res.inserted_rows} rows (Quality: ${res.data_quality_score}%)`)
+      const [summaryRes, dailyRes] = await Promise.all([fetchSummary(), fetchDailyUsage(7)])
+      setLiveSummary(summaryRes)
+      setLiveDaily(
+        (dailyRes.items || []).map((item) => ({
+          day: item.date.slice(5, 10),
+          usage: item.consumption_kwh,
+        }))
+      )
+    } catch (err) {
+      setUploadStatus(err.response?.data?.detail || 'CSV upload failed.')
+    }
+    e.target.value = ''
+  }
+
+  const hasLiveRecords = liveSummary && liveSummary.record_count > 0
+  const chartData = hasLiveRecords && liveDaily.length > 0 ? liveDaily : energyData
+  const displayTotalKwh = hasLiveRecords ? liveSummary.total_kwh : 325
+  const displayCost = hasLiveRecords ? Math.round(liveSummary.total_kwh * 7.5) : 2450
 
   const navigation = [
     { name: 'Dashboard', icon: LayoutDashboard },
     { name: 'Energy Analytics', icon: ChartNoAxesCombined },
     { name: 'AI Predictions', icon: Zap },
+    { name: 'AI Assistant', icon: MessageSquare },
     { name: 'Recommendations', icon: Lightbulb },
     { name: 'Settings', icon: Settings }
   ]
@@ -775,10 +888,12 @@ function App() {
           </div>
 
           <div className="profile">
-            <div className="avatar">U</div>
+            <div className="avatar">
+              {(authUser?.name?.[0] || 'U').toUpperCase()}
+            </div>
             <div>
-              <h4>WattWise User</h4>
-              <p>Energy Consumer</p>
+              <h4>{authUser ? authUser.name : 'WattWise User'}</h4>
+              <p>{authUser ? authUser.email : 'Not signed in'}</p>
             </div>
           </div>
         </div>
@@ -816,7 +931,23 @@ function App() {
               <span></span>
             </button>
 
-            <div className="header-avatar">U</div>
+            {authUser ? (
+              <button className="auth-topbar-btn" onClick={handleLogout} type="button">
+                <LogOut size={16} /> Sign Out
+              </button>
+            ) : (
+              <button
+                className="auth-topbar-btn primary"
+                onClick={() => setAuthOpen(true)}
+                type="button"
+              >
+                <LogIn size={16} /> Sign In
+              </button>
+            )}
+
+            <div className="header-avatar">
+              {(authUser?.name?.[0] || 'U').toUpperCase()}
+            </div>
           </div>
 
         </header>
@@ -833,11 +964,22 @@ function App() {
                 <p>Monitor your energy, understand your usage and save more.</p>
               </div>
 
-              <div className="date-display">
-                <CalendarDays size={18} />
-                <span>Weekly Overview</span>
+              <div className="date-display-group">
+                <label className="upload-btn">
+                  <Upload size={16} />
+                  <span>Upload CSV</span>
+                  <input type="file" accept=".csv" onChange={handleCsvUpload} hidden />
+                </label>
+                <div className="date-display">
+                  <CalendarDays size={18} />
+                  <span>{hasLiveRecords ? 'Live MongoDB Data' : 'Sample Overview'}</span>
+                </div>
               </div>
             </section>
+
+            {uploadStatus && (
+              <div className="upload-status-bar">{uploadStatus}</div>
+            )}
 
             {/* STATISTICS CARDS */}
             <section className="stats-grid">
@@ -853,9 +995,9 @@ function App() {
                 </div>
 
                 <p>Total Energy Usage</p>
-                <h2>325 <small>kWh</small></h2>
+                <h2>{displayTotalKwh} <small>kWh</small></h2>
                 <span className="stat-description">
-                  Compared to previous week
+                  {hasLiveRecords ? `${liveSummary.record_count} uploaded readings` : 'Compared to previous week'}
                 </span>
               </div>
 
@@ -870,9 +1012,9 @@ function App() {
                 </div>
 
                 <p>Electricity Cost</p>
-                <h2>₹2,450</h2>
+                <h2>₹{displayCost.toLocaleString('en-IN')}</h2>
                 <span className="stat-description">
-                  Estimated weekly bill
+                  {hasLiveRecords ? 'Estimated at ₹7.5/kWh' : 'Estimated weekly bill'}
                 </span>
               </div>
 
@@ -927,13 +1069,13 @@ function App() {
                 </div>
 
                 <div className="chart-total">
-                  <h2>325 kWh</h2>
-                  <span>Weekly consumption</span>
+                  <h2>{displayTotalKwh} kWh</h2>
+                  <span>{hasLiveRecords ? 'Uploaded consumption' : 'Weekly consumption'}</span>
                 </div>
 
                 <div className="chart-container">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={energyData}>
+                    <AreaChart data={chartData}>
                       <defs>
                         <linearGradient
                           id="energyGradient"
@@ -1110,7 +1252,11 @@ function App() {
 
         ) : activePage === 'AI Predictions' ? (
 
-  <AIPredictions />
+  <AIPredictions authUser={authUser} onRequireAuth={() => setAuthOpen(true)} />
+
+) : activePage === 'AI Assistant' ? (
+
+  <AIAssistant authUser={authUser} onRequireAuth={() => setAuthOpen(true)} />
 
 ) : activePage === 'Recommendations' ? (
 
@@ -1136,6 +1282,11 @@ function App() {
         )}
 
       </main>
+      <AuthModal
+        isOpen={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onAuthSuccess={(user) => setAuthUser(user)}
+      />
     </div>
   )
 }

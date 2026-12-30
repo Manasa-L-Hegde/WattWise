@@ -13,7 +13,8 @@ async def consumption_summary(
         {"$group": {"_id": None, "total_kwh": {"$sum": "$consumption_kwh"},
                     "average_kwh": {"$avg": "$consumption_kwh"}, "count": {"$sum": 1}}},
     ]
-    rows = [x async for x in db.records.aggregate(pipeline)]
+    cursor = await db.records.aggregate(pipeline)
+    rows = [x async for x in cursor]
     if not rows:
         return {"total_kwh": 0, "average_kwh": 0, "record_count": 0}
     item = rows[0]
@@ -33,6 +34,7 @@ async def daily_usage(
                     "consumption_kwh": {"$sum": "$consumption_kwh"}}},
         {"$sort": {"_id": -1}}, {"$limit": days},
     ]
-    rows = [x async for x in db.records.aggregate(pipeline)]
+    cursor = await db.records.aggregate(pipeline)
+    rows = [x async for x in cursor]
     return {"items": [{"date": x["_id"].isoformat(), "consumption_kwh": round(x["consumption_kwh"], 3)}
                       for x in reversed(rows)]}

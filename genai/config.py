@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MODULE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = MODULE_DIR.parent
-DEFAULT_DATA_DIR = PROJECT_ROOT / "WattWise_Member5_ETL" / "data"
+DEFAULT_DATA_DIR = PROJECT_ROOT / "data_engineering" / "data"
 
 
 class Settings(BaseSettings):
